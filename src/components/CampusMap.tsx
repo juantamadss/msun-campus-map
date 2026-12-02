@@ -1344,9 +1344,8 @@ export default function CampusMap() {
                     setSelected(b);
                     openDetail(b);
                   }}
-                  className={`flex w-[84%] flex-shrink-0 snap-center items-center gap-3 rounded-[22px] bg-[var(--cm-card)] p-2.5 pr-3 text-left shadow-[0_6px_20px_rgba(10,20,50,0.22)] transition-[outline-color] ${
-                    on ? "outline outline-2 outline-[var(--cm-maroon)]" : "outline outline-2 outline-transparent"
-                  }`}
+                  className="flex w-[84%] flex-shrink-0 snap-center items-center gap-3 rounded-[22px] bg-[var(--cm-card)] p-2.5 pr-3 text-left shadow-[0_6px_20px_rgba(10,20,50,0.22)]"
+                  aria-current={on ? "true" : undefined}
                 >
                   {Thumb(b, "h-[84px] w-[84px] flex-shrink-0 rounded-2xl")}
                   <span className="min-w-0 flex-1">
@@ -1378,8 +1377,7 @@ export default function CampusMap() {
             <img src={`${BASE_PATH}/images/campus/landmark.jpg`} alt="" className="absolute inset-0 h-full w-full object-cover" />
             <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(11,26,69,0.82)_0%,rgba(11,26,69,0.55)_45%,rgba(11,26,69,0.88)_100%)]" />
             <div className="relative px-6 pt-[max(56px,calc(env(safe-area-inset-top)+36px))] text-center text-white">
-              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/75">MSU at Naawan</p>
-              <h1 className="mt-1 text-[30px] font-bold leading-tight">Campus Map</h1>
+              <h1 className="text-[30px] font-bold leading-tight">Campus Map</h1>
               <p className="mt-1 text-sm text-white/80">Find buildings and offices on campus</p>
             </div>
           </header>
@@ -1427,9 +1425,9 @@ export default function CampusMap() {
                       {Icon.locate} Turn on location
                     </button>
                   </div>
-                  <svg className="absolute -bottom-3 -right-3 h-36 w-36 text-white/15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.2} aria-hidden="true">
-                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
-                    <circle cx="12" cy="9.5" r="2.5" />
+                  <svg className="absolute -bottom-4 -right-4 h-36 w-36 text-white/15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.2} aria-hidden="true">
+                    <circle cx="12" cy="12" r="9" />
+                    <path strokeLinejoin="round" d="M15.5 8.5l-2 5-5 2 2-5 5-2z" />
                   </svg>
                 </section>
 
@@ -1497,17 +1495,7 @@ export default function CampusMap() {
         <div className="absolute inset-0 z-[2000] flex flex-col bg-[var(--cm-card)] md:hidden" role="dialog" aria-modal="true" aria-label={detail.name}>
           <div className="min-h-0 flex-1 overflow-y-auto" style={{ touchAction: "pan-y", overscrollBehavior: "contain" }}>
             <div className="relative h-[46vh] min-h-[280px] overflow-hidden bg-[var(--cm-field)]">
-              {detail.image ? (
-                <button type="button" onClick={() => openViewer(detail, 0)} className="block h-full w-full" aria-label={`View photos of ${detail.name}`}>
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={detail.image} alt={detail.name} className="h-full w-full object-cover" />
-                </button>
-              ) : (
-                <div className="cm-placeholder flex h-full w-full flex-col items-center justify-center gap-1 text-white">
-                  <span className="line-clamp-3 px-8 text-center text-2xl font-bold leading-tight" style={{ textWrap: "balance" }}>{detail.name}</span>
-                  <span className="text-[11px] uppercase tracking-[0.14em] opacity-70">Photo coming soon</span>
-                </div>
-              )}
+              <HeroPhotos key={detail.id} name={detail.name} photos={photosOf(detail)} onOpen={(i) => openViewer(detail, i)} />
               <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/35 to-transparent" />
               <button
                 onClick={() => setDetail(null)}
@@ -1516,14 +1504,6 @@ export default function CampusMap() {
               >
                 {Icon.back}
               </button>
-              {photosOf(detail).length > 1 && (
-                <button
-                  onClick={() => openViewer(detail, 0)}
-                  className="absolute bottom-10 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/45 px-3 py-1 text-xs font-semibold text-white backdrop-blur-sm"
-                >
-                  {Icon.photos} 1/{photosOf(detail).length}
-                </button>
-              )}
             </div>
 
             <div className="relative -mt-7 flex flex-col gap-6 rounded-t-[28px] bg-[var(--cm-card)] px-5 pb-8 pt-6">
@@ -1535,13 +1515,6 @@ export default function CampusMap() {
                 {detail.description && <p className="mt-3 text-sm leading-relaxed text-[var(--cm-muted)]">{detail.description}</p>}
               </div>
               {Offices(detail)}
-              {photosOf(detail).length > 1 && (
-                <div>
-                  <div className="mb-2 text-base font-bold text-[var(--cm-ink)]">Photos</div>
-                  {PhotoStrip(detail)}
-                </div>
-              )}
-              {Coords(detail)}
             </div>
           </div>
 
@@ -1573,6 +1546,44 @@ export default function CampusMap() {
       {/* ===== Photo viewer ===== */}
       {viewer && <PhotoViewer {...viewer} onClose={() => setViewer(null)} />}
     </div>
+  );
+}
+
+/** Phone place view: the photos at the top, swiped sideways; tap one to open it full screen */
+function HeroPhotos({ name, photos, onOpen }: { name: string; photos: string[]; onOpen: (i: number) => void }) {
+  const [at, setAt] = useState(0);
+  if (!photos.length)
+    return (
+      <div className="cm-placeholder flex h-full w-full flex-col items-center justify-center gap-1 text-white">
+        <span className="line-clamp-3 px-8 text-center text-2xl font-bold leading-tight" style={{ textWrap: "balance" }}>{name}</span>
+        <span className="text-[11px] uppercase tracking-[0.14em] opacity-70">Photo coming soon</span>
+      </div>
+    );
+  return (
+    <>
+      <div
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          setAt(Math.round(el.scrollLeft / Math.max(1, el.clientWidth)));
+        }}
+        className="flex h-full snap-x snap-mandatory overflow-x-auto [scrollbar-width:none]"
+        style={{ touchAction: "pan-x pan-y", overscrollBehavior: "contain" }}
+      >
+        {photos.map((src, i) => (
+          <button key={src} type="button" onClick={() => onOpen(i)} className="h-full w-full flex-shrink-0 snap-center" aria-label={`View photo ${i + 1} of ${photos.length}`}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={src} alt={i === 0 ? name : ""} className="h-full w-full object-cover" loading={i === 0 ? "eager" : "lazy"} />
+          </button>
+        ))}
+      </div>
+      {photos.length > 1 && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-10 flex items-center justify-center gap-1.5">
+          {photos.map((src, i) => (
+            <span key={src} className={`h-1.5 rounded-full bg-white transition-all ${i === at ? "w-5 opacity-100" : "w-1.5 opacity-60"}`} />
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
