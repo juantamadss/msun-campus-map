@@ -3,12 +3,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type * as Leaflet from "leaflet";
 import { buildings, gates, gatePlaces, KIND_LABEL, sites, type Building } from "@/data/buildings";
+
+const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
 import campus from "@/data/campus.json";
 import { dist, findRoute, loadGraph, type LatLng, type Route } from "@/lib/route";
 
 const DESKTOP_MIN = 768;
 const TOP_BAR = 76; // phone search bar area
 const DIR_PANEL = 132; // phone From/To panel area
+const CAROUSEL = 124; // phone map view: building cards along the bottom
 
 type Snap = "peek" | "half" | "full";
 type Dir = { building: Building; label: string };
@@ -85,6 +88,28 @@ const Icon = {
       <circle cx="12" cy="12" r="4" />
       <path strokeLinecap="round" d="M12 2v3M12 19v3M2 12h3M19 12h3" />
       <circle cx="12" cy="12" r="8" />
+    </svg>
+  ),
+  pin: (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
+      <circle cx="12" cy="9.5" r="2.5" />
+    </svg>
+  ),
+  chevron: (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+    </svg>
+  ),
+  map: (
+    <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+      <path strokeLinecap="round" strokeLinejoin="round" d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2zM9 4v14M15 6v14" />
+    </svg>
+  ),
+  photos: (
+    <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3 16l5-5 4 4 3-3 6 6" />
     </svg>
   ),
   expand: (
@@ -190,6 +215,15 @@ export default function CampusMap() {
   const [routeMsg, setRouteMsg] = useState<string | null>(null);
   const [routing, setRouting] = useState(false);
 
+  // phone screens: home (hero, areas, buildings) → map (cards along the bottom) → full-screen place
+  const [pv, setPv] = useState<"home" | "map">("home");
+  const [detail, setDetail] = useState<Building | null>(null);
+  const [area, setArea] = useState<string | null>(null);
+  const cardsRef = useRef<HTMLDivElement>(null);
+  const cardScroll = useRef<{ t: ReturnType<typeof setTimeout> | null; auto: boolean }>({ t: null, auto: false });
+  // the map's click handlers were made once, so they read the phone screen from here
+  const phoneNow = useRef<{ pv: "home" | "map"; ids: Set<string> }>({ pv: "home", ids: new Set() });
+
   // phone sheet
   const [snap, setSnap] = useState<Snap>("peek");
   const [dragH, setDragH] = useState<number | null>(null);
@@ -226,6 +260,10 @@ export default function CampusMap() {
   const barCss = `max(env(safe-area-inset-bottom, 0px), ${barPx}px)`;
 
   const filtered = useMemo(() => buildings.filter((b) => matches(b, search)), [search]);
+  const cardList = useMemo(() => (area ? filtered.filter((b) => b.site === area) : filtered), [filtered, area]);
+  useEffect(() => {
+    phoneNow.current = { pv, ids: new Set(cardList.map((b) => b.id)) };
+  }, [pv, cardList]);
 
   const snapPx = useCallback(
     (s: Snap) => {
@@ -430,9 +468,9 @@ export default function CampusMap() {
   }, [search, selected]);
 
   // ---- Centre the selected building in the visible area ---------------
-  useEffect(() => {
+  const centerOn = (b: Building) => {
     const map = mapRef.current;
-    if (!map || !selected || dir) return;
+    if (!map) return;
     const W = window.innerWidth;
     const H = vh + barPx; // whole map height, including the part behind the browser bar
     const z = Math.max(map.getZoom(), 19);
@@ -442,11 +480,14 @@ export default function CampusMap() {
       const cardW = Math.min(420, Math.max(320, W * 0.27)) + 12;
       dx = W / 2 - (344 + (W - cardW)) / 2;
     } else {
-      const sheetTop = vh - Math.round(vh * 0.5);
-      dy = H / 2 - (TOP_BAR + sheetTop) / 2;
+      const bottom = H - CAROUSEL - barPx;
+      dy = H / 2 - (TOP_BAR + bottom) / 2;
     }
-    const pt = map.project([selected.lat, selected.lng], z).add([dx, dy]);
+    const pt = map.project([b.lat, b.lng], z).add([dx, dy]);
     map.flyTo(map.unproject(pt, z), z, { duration: 0.6 });
+  };
+  useEffect(() => {
+    if (selected && !dir) centerOn(selected);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selected]);
 
@@ -649,6 +690,8 @@ export default function CampusMap() {
     setDir(null);
     setSelected(b);
     setSnap("half");
+    // phone map view: gates and places without a card open full screen
+    if (window.innerWidth < DESKTOP_MIN && phoneNow.current.pv === "map" && !phoneNow.current.ids.has(b.id)) setDetail(b);
   }
   const closeBuilding = () => {
     setDir(null);
@@ -663,6 +706,8 @@ export default function CampusMap() {
   const endDirections = () => {
     setDir(null);
     setSnap("half");
+    // phones go back to the map with the building cards, centred on the place again
+    if (selected && window.innerWidth < DESKTOP_MIN) requestAnimationFrame(() => centerOn(selected));
   };
 
   // ---- Sheet dragging (phone) ------------------------------------------
@@ -691,6 +736,106 @@ export default function CampusMap() {
     }
     setDragH(null);
   };
+
+  // ---- Phone screens ---------------------------------------------------
+  const isPhone = () => window.innerWidth < DESKTOP_MIN;
+
+  // a place picked on the map (or by swiping) → bring its card into view; gates and hidden places open full screen
+  useEffect(() => {
+    if (!selected || !isPhone() || pv !== "map" || dir) return;
+    const i = cardList.findIndex((b) => b.id === selected.id);
+    if (i < 0) return;
+    const el = cardsRef.current?.children[i] as HTMLElement | undefined;
+    const track = cardsRef.current;
+    if (!el || !track) return;
+    const left = el.offsetLeft - (track.clientWidth - el.offsetWidth) / 2;
+    if (Math.abs(track.scrollLeft - left) < 4) return;
+    cardScroll.current.auto = true;
+    track.scrollTo({ left, behavior: "smooth" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
+
+  // swiping the cards: once they settle, the card in the middle becomes the selected place
+  const onCardsScroll = () => {
+    const c = cardScroll.current;
+    if (c.t) clearTimeout(c.t);
+    c.t = setTimeout(() => {
+      const track = cardsRef.current;
+      if (!track) return;
+      if (c.auto) {
+        c.auto = false;
+        return;
+      }
+      const mid = track.scrollLeft + track.clientWidth / 2;
+      let best = 0;
+      let gap = Infinity;
+      [...track.children].forEach((el, i) => {
+        const e = el as HTMLElement;
+        const d = Math.abs(e.offsetLeft + e.offsetWidth / 2 - mid);
+        if (d < gap) {
+          gap = d;
+          best = i;
+        }
+      });
+      const b = cardList[best];
+      if (b && b.id !== selected?.id) setSelected(b);
+    }, 140);
+  };
+
+  const goMap = (siteId: string | null = null) => {
+    setArea(siteId);
+    setSelected(null);
+    setDir(null);
+    setPv("map");
+    if (cardsRef.current) cardsRef.current.scrollLeft = 0;
+    const site = sites.find((x) => x.id === siteId);
+    const pts = site ? buildings.filter((b) => b.site === site.id).map((b) => [b.lat, b.lng] as [number, number]) : buildings.map((b) => [b.lat, b.lng] as [number, number]);
+    requestAnimationFrame(() => {
+      const map = mapRef.current;
+      const L = LRef.current;
+      if (!map || !L || !pts.length) return;
+      map.invalidateSize();
+      map.flyToBounds(L.latLngBounds(pts), { paddingTopLeft: [24, TOP_BAR + 16], paddingBottomRight: [24, CAROUSEL + barPx + 16], maxZoom: 19, duration: 0.6 });
+    });
+  };
+  const goHome = () => {
+    setDir(null);
+    setSelected(null);
+    setArea(null);
+    setPv("home");
+  };
+  const openDetail = (b: Building) => {
+    setDetail(b);
+  };
+  const detailDirections = (b: Building) => {
+    setDetail(null);
+    setPv("map");
+    startDirections(b, b.name);
+  };
+  const detailOnMap = (b: Building) => {
+    setDetail(null);
+    if (pv !== "map") {
+      setArea(null);
+      setPv("map");
+    }
+    setSelected(b);
+  };
+
+  // first photo in an area, for its circle on the home screen
+  const areaPhoto = (siteId: string) => buildings.find((b) => b.site === siteId && b.image)?.image;
+  const subline = (b: Building) =>
+    b.offices && b.offices.length > 0 ? `${b.offices.length} ${b.offices.length === 1 ? "office" : "offices"}` : KIND_LABEL[b.kind];
+  const siteName = (b: Building) => sites.find((x) => x.id === b.site)?.name;
+
+  const Thumb = (b: Building, cls: string) =>
+    b.image ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={b.image} alt="" className={`object-cover ${cls}`} loading="lazy" />
+    ) : (
+      <div className={`cm-placeholder flex items-center justify-center p-2 text-center text-[11px] font-bold leading-tight text-white ${cls}`}>
+        {mapLabel(b.name)}
+      </div>
+    );
 
   // ---- Pieces ----------------------------------------------------------
   // Fly the map to a group of places (a site), leaving room for the panels
@@ -1008,7 +1153,7 @@ export default function CampusMap() {
     <div
       ref={rootRef}
       className="cm-root relative h-[100dvh] w-full overflow-hidden bg-[var(--cm-paper)] font-sans"
-      style={{ ["--cm-sheet" as string]: `calc(${sheetH}px + ${barCss} + 8px)`, ...(behindBar
+      style={{ ["--cm-sheet" as string]: dir ? `calc(${sheetH}px + ${barCss} + 8px)` : `calc(${CAROUSEL}px + ${barCss})`, ...(behindBar
           ? { height: "100lvh", touchAction: "none" } // runs under Safari's bar; touches here don't scroll the page
           : inFrame
             ? { height: "100%", touchAction: "none" } // swipes inside the frame don't drag the website's page
@@ -1076,14 +1221,35 @@ export default function CampusMap() {
           <div className="rounded-2xl bg-[var(--cm-card)] p-2.5 shadow-[0_2px_12px_rgba(10,20,50,0.22)]">{FromTo}</div>
         ) : (
           <div className="flex items-center gap-2">
-            <div className="min-w-0 flex-1">{searchInput(true)}</div>
+            <button
+              onClick={goHome}
+              aria-label="Back to home"
+              className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-[var(--cm-card)] text-[var(--cm-ink)] shadow-[0_2px_10px_rgba(10,20,50,0.22)]"
+            >
+              {Icon.back}
+            </button>
+            <div className="flex h-12 min-w-0 flex-1 items-center gap-2 rounded-full bg-[var(--cm-card)] px-4 shadow-[0_2px_10px_rgba(10,20,50,0.22)]">
+              <span className="flex-shrink-0 text-[var(--cm-maroon)]">{Icon.pin}</span>
+              <span className="truncate text-sm font-semibold text-[var(--cm-ink)]">
+                {cardList.length} {cardList.length === 1 ? "place" : "places"} · {(area && sites.find((x) => x.id === area)?.name) || (search ? `“${search}”` : "Campus")}
+              </span>
+            </div>
+            <button
+              onClick={onLocate}
+              aria-label="Show my location"
+              className={`flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-[var(--cm-card)] shadow-[0_2px_10px_rgba(10,20,50,0.22)] ${
+                following && tracking === "on" ? "text-[#2563eb]" : "text-[var(--cm-ink)]"
+              } ${tracking === "locating" ? "animate-pulse" : ""}`}
+            >
+              {Icon.locate}
+            </button>
           </div>
         )}
       </div>
 
       {/* ===== Phone: bottom sheet ===== */}
       <div
-        className={`absolute inset-x-0 z-[1000] flex flex-col rounded-t-[28px] bg-[var(--cm-card)] shadow-[0_-4px_20px_rgba(10,20,50,0.18)] md:hidden ${
+        className={`absolute inset-x-0 z-[1000] flex-col rounded-t-[28px] bg-[var(--cm-card)] shadow-[0_-4px_20px_rgba(10,20,50,0.18)] md:hidden ${dir ? "flex" : "hidden"} ${
           dragH == null ? "transition-[height] duration-300 ease-out" : ""
         }`}
         // sheet runs to the bottom edge; the list continues behind Safari's bar
@@ -1153,12 +1319,246 @@ export default function CampusMap() {
         onClick={onLocate}
         aria-label="Show my location"
         title="Show my location"
-        className={`cm-locate z-[1000] flex h-12 w-12 items-center justify-center rounded-full bg-[var(--cm-card)] shadow-[0_2px_10px_rgba(10,20,50,0.25)] ${
+        className={`cm-locate z-[1000] h-12 w-12 items-center justify-center rounded-full ${dir ? "flex" : "hidden md:flex"} bg-[var(--cm-card)] shadow-[0_2px_10px_rgba(10,20,50,0.25)] ${
           following && tracking === "on" ? "text-[#2563eb]" : "text-[var(--cm-ink)]"
         } ${tracking === "locating" ? "animate-pulse" : ""}`}
       >
         {Icon.locate}
       </button>
+
+      {/* ===== Phone: building cards along the bottom of the map ===== */}
+      {!dir && (
+        <div className="absolute inset-x-0 z-[1000] md:hidden" style={{ bottom: `calc(${barCss} + 12px)` }}>
+          <div
+            ref={cardsRef}
+            onScroll={onCardsScroll}
+            className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-[8%] pb-1 [scrollbar-width:none]"
+            style={{ touchAction: "pan-x", overscrollBehavior: "contain" }}
+          >
+            {cardList.map((b) => {
+              const on = selected?.id === b.id;
+              return (
+                <button
+                  key={b.id}
+                  onClick={() => {
+                    setSelected(b);
+                    openDetail(b);
+                  }}
+                  className={`flex w-[84%] flex-shrink-0 snap-center items-center gap-3 rounded-[22px] bg-[var(--cm-card)] p-2.5 pr-3 text-left shadow-[0_6px_20px_rgba(10,20,50,0.22)] transition-[outline-color] ${
+                    on ? "outline outline-2 outline-[var(--cm-maroon)]" : "outline outline-2 outline-transparent"
+                  }`}
+                >
+                  {Thumb(b, "h-[84px] w-[84px] flex-shrink-0 rounded-2xl")}
+                  <span className="min-w-0 flex-1">
+                    <span className="line-clamp-2 text-[15px] font-bold leading-snug text-[var(--cm-ink)]">{b.name}</span>
+                    <span className="mt-0.5 block truncate text-xs text-[var(--cm-muted)]">{siteName(b) ?? KIND_LABEL[b.kind]}</span>
+                    <span className="mt-1 block text-xs font-semibold text-[var(--cm-maroon)]">{subline(b)}</span>
+                  </span>
+                  <span className="flex-shrink-0 text-[var(--cm-muted)]">{Icon.chevron}</span>
+                </button>
+              );
+            })}
+            {cardList.length === 0 && (
+              <div className="w-full rounded-[22px] bg-[var(--cm-card)] p-4 text-center text-sm text-[var(--cm-muted)] shadow-[0_6px_20px_rgba(10,20,50,0.22)]">
+                No places match “{search}”.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ===== Phone: home screen ===== */}
+      {pv === "home" && (
+        <div
+          className="absolute inset-0 z-[1200] overflow-y-auto bg-[var(--cm-paper)] md:hidden"
+          style={{ touchAction: "pan-y", overscrollBehavior: "contain" }}
+        >
+          <header className="relative h-[300px] overflow-hidden">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`${BASE_PATH}/images/campus/landmark.jpg`} alt="" className="absolute inset-0 h-full w-full object-cover" />
+            <div className="absolute inset-0 bg-[linear-gradient(180deg,rgba(11,26,69,0.82)_0%,rgba(11,26,69,0.55)_45%,rgba(11,26,69,0.88)_100%)]" />
+            <div className="relative px-6 pt-[max(56px,calc(env(safe-area-inset-top)+36px))] text-center text-white">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/75">MSU at Naawan</p>
+              <h1 className="mt-1 text-[30px] font-bold leading-tight">Campus Map</h1>
+              <p className="mt-1 text-sm text-white/80">Find buildings and offices on campus</p>
+            </div>
+          </header>
+
+          <div className="relative z-[1] -mt-8 px-4">{searchInput(true)}</div>
+
+          <div className="flex flex-col gap-7 px-4 pb-[calc(110px+env(safe-area-inset-bottom))] pt-6">
+            {search ? (
+              <section>
+                <div className="mb-3 flex items-baseline justify-between">
+                  <h2 className="text-lg font-bold text-[var(--cm-ink)]">Results</h2>
+                  <span className="text-xs text-[var(--cm-muted)]">{filtered.length} found</span>
+                </div>
+                <ul className="flex flex-col gap-2.5">
+                  {filtered.map((b) => (
+                    <li key={b.id}>
+                      <button onClick={() => openDetail(b)} className="flex w-full items-center gap-3 rounded-2xl bg-[var(--cm-card)] p-2.5 pr-3 text-left shadow-[0_1px_4px_rgba(10,20,50,0.08)]">
+                        {Thumb(b, "h-14 w-14 flex-shrink-0 rounded-xl")}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-semibold text-[var(--cm-ink)]">{b.name}</span>
+                          <span className="block truncate text-xs text-[var(--cm-muted)]">
+                            {b.offices && b.offices.length > 0 ? b.offices.join(" · ") : KIND_LABEL[b.kind]}
+                          </span>
+                        </span>
+                        <span className="flex-shrink-0 text-[var(--cm-muted)]">{Icon.chevron}</span>
+                      </button>
+                    </li>
+                  ))}
+                  {filtered.length === 0 && <li className="py-6 text-center text-sm text-[var(--cm-muted)]">No buildings match “{search}”.</li>}
+                </ul>
+              </section>
+            ) : (
+              <>
+                <section className="cm-header relative overflow-hidden rounded-[24px] p-5 text-white">
+                  <div className="relative max-w-[70%]">
+                    <h2 className="text-lg font-bold">Find your way</h2>
+                    <p className="mt-1 text-[13px] leading-relaxed text-white/80">Turn on location to see where you are on campus.</p>
+                    <button
+                      onClick={() => {
+                        goMap(null);
+                        onLocate();
+                      }}
+                      className="mt-4 inline-flex items-center gap-2 rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-[var(--cm-maroon)]"
+                    >
+                      {Icon.locate} Turn on location
+                    </button>
+                  </div>
+                  <svg className="absolute -bottom-3 -right-3 h-36 w-36 text-white/15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.2} aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z" />
+                    <circle cx="12" cy="9.5" r="2.5" />
+                  </svg>
+                </section>
+
+                {sites.length > 0 && (
+                  <section>
+                    <h2 className="mb-3 text-lg font-bold text-[var(--cm-ink)]">Areas</h2>
+                    <div className="-mx-4 flex gap-4 overflow-x-auto px-4 pb-1 [scrollbar-width:none]" style={{ touchAction: "pan-x pan-y" }}>
+                      {sites.map((st) => {
+                        const img = areaPhoto(st.id);
+                        return (
+                          <button key={st.id} onClick={() => goMap(st.id)} className="flex w-[78px] flex-shrink-0 flex-col items-center gap-2 text-center">
+                            <span className="h-[72px] w-[72px] overflow-hidden rounded-full border-[3px] border-[var(--cm-card)] shadow-[0_2px_8px_rgba(10,20,50,0.18)]">
+                              {img ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={img} alt="" className="h-full w-full object-cover" loading="lazy" />
+                              ) : (
+                                <span className="cm-placeholder flex h-full w-full items-center justify-center text-sm font-bold text-white">
+                                  {st.name.split(/\s+/).length > 2 ? st.name.split(/\s+/).filter((w) => !SMALL_WORDS.has(w.toLowerCase())).map((w) => w[0]).join("") : st.name}
+                                </span>
+                              )}
+                            </span>
+                            <span className="line-clamp-2 text-xs font-semibold leading-tight text-[var(--cm-ink)]">{st.name}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                <section>
+                  <div className="mb-3 flex items-baseline justify-between">
+                    <h2 className="text-lg font-bold text-[var(--cm-ink)]">Buildings</h2>
+                    <span className="text-xs font-semibold text-[var(--cm-maroon)]">{buildings.length} places</span>
+                  </div>
+                  <ul className="grid grid-cols-2 gap-3">
+                    {buildings.map((b) => (
+                      <li key={b.id}>
+                        <button onClick={() => openDetail(b)} className="flex h-full w-full flex-col overflow-hidden rounded-2xl bg-[var(--cm-card)] text-left shadow-[0_1px_4px_rgba(10,20,50,0.08)]">
+                          {Thumb(b, "aspect-[4/3] w-full")}
+                          <span className="flex flex-1 flex-col gap-0.5 p-3">
+                            <span className="line-clamp-2 text-[13px] font-semibold leading-snug text-[var(--cm-ink)]">{b.name}</span>
+                            <span className="text-[11px] text-[var(--cm-muted)]">{subline(b)}</span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              </>
+            )}
+          </div>
+
+          <button
+            onClick={() => goMap(null)}
+            className="fixed left-1/2 z-[1250] inline-flex -translate-x-1/2 items-center gap-2 rounded-full bg-[var(--cm-ink)] px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(10,20,50,0.35)]"
+            style={{ bottom: `calc(${barCss} + 20px)` }}
+          >
+            {Icon.map} Map
+          </button>
+        </div>
+      )}
+
+      {/* ===== Phone: a place, full screen ===== */}
+      {detail && (
+        <div className="absolute inset-0 z-[2000] flex flex-col bg-[var(--cm-card)] md:hidden" role="dialog" aria-modal="true" aria-label={detail.name}>
+          <div className="min-h-0 flex-1 overflow-y-auto" style={{ touchAction: "pan-y", overscrollBehavior: "contain" }}>
+            <div className="relative h-[46vh] min-h-[280px] overflow-hidden bg-[var(--cm-field)]">
+              {detail.image ? (
+                <button type="button" onClick={() => openViewer(detail, 0)} className="block h-full w-full" aria-label={`View photos of ${detail.name}`}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={detail.image} alt={detail.name} className="h-full w-full object-cover" />
+                </button>
+              ) : (
+                <div className="cm-placeholder flex h-full w-full flex-col items-center justify-center gap-1 text-white">
+                  <span className="line-clamp-3 px-8 text-center text-2xl font-bold leading-tight" style={{ textWrap: "balance" }}>{detail.name}</span>
+                  <span className="text-[11px] uppercase tracking-[0.14em] opacity-70">Photo coming soon</span>
+                </div>
+              )}
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/35 to-transparent" />
+              <button
+                onClick={() => setDetail(null)}
+                aria-label="Back"
+                className="absolute left-4 top-[max(16px,env(safe-area-inset-top))] flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-white backdrop-blur-sm"
+              >
+                {Icon.back}
+              </button>
+              {photosOf(detail).length > 1 && (
+                <button
+                  onClick={() => openViewer(detail, 0)}
+                  className="absolute bottom-10 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-black/45 px-3 py-1 text-xs font-semibold text-white backdrop-blur-sm"
+                >
+                  {Icon.photos} 1/{photosOf(detail).length}
+                </button>
+              )}
+            </div>
+
+            <div className="relative -mt-7 flex flex-col gap-6 rounded-t-[28px] bg-[var(--cm-card)] px-5 pb-8 pt-6">
+              <div>
+                <h2 className="text-[24px] font-bold leading-tight text-[var(--cm-ink)]" style={{ textWrap: "balance" }}>{detail.name}</h2>
+                <p className="mt-1.5 flex items-center gap-1.5 text-sm text-[var(--cm-muted)]">
+                  {Icon.pin} {[KIND_LABEL[detail.kind], siteName(detail)].filter(Boolean).join(" · ")}
+                </p>
+                {detail.description && <p className="mt-3 text-sm leading-relaxed text-[var(--cm-muted)]">{detail.description}</p>}
+              </div>
+              {Offices(detail)}
+              {photosOf(detail).length > 1 && (
+                <div>
+                  <div className="mb-2 text-base font-bold text-[var(--cm-ink)]">Photos</div>
+                  {PhotoStrip(detail)}
+                </div>
+              )}
+              {Coords(detail)}
+            </div>
+          </div>
+
+          <div className="flex flex-shrink-0 items-center gap-3 border-t border-[var(--cm-line)] bg-[var(--cm-card)] px-5 pt-3" style={{ paddingBottom: `calc(${barCss} + 12px)` }}>
+            <button onClick={() => detailDirections(detail)} className="inline-flex h-14 flex-1 items-center justify-center gap-2 rounded-full bg-[var(--cm-maroon)] text-[15px] font-semibold text-white shadow-[0_8px_20px_rgba(30,58,138,0.35)]">
+              {Icon.directions} Directions
+            </button>
+            <button
+              onClick={() => detailOnMap(detail)}
+              aria-label="Show on map"
+              className="flex h-14 w-14 flex-shrink-0 items-center justify-center rounded-full border border-[var(--cm-line)] text-[var(--cm-maroon)]"
+            >
+              {Icon.map}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ===== Toast ===== */}
       {toast && (
